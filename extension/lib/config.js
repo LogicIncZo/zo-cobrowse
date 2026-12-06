@@ -36,6 +36,12 @@ export const STORAGE = {
   JEV_DONE_CONFIDENCE: 'jevDoneConfidence',
   ENABLE_SCREENSHOTS: 'enableScreenshots',
   ENABLE_WRITE_ASSIST: 'enableWriteAssist',
+  // Workspace memory (0.3.8): the official /zo/ask `memory_mode` field —
+  // 'enabled' (API default) lets Zo recall + update its workspace memory for
+  // the turn; 'off' runs the turn stateless. Incognito tabs are forced off
+  // whatever this says (resolveMemoryMode) — a private window must never
+  // read from or write into the workspace's memory.
+  MEMORY_MODE: 'zoMemoryMode',
   ENABLED_MENUS: 'enabledMenus',
   QUICK_ACTIONS: 'zoQuickActions',
   TTS_LANG: 'zoTtsLang',
@@ -69,6 +75,7 @@ export const DEFAULTS = {
   [STORAGE.ACTIVE_MODE]: 'cobrowse',
   [STORAGE.ENABLE_SCREENSHOTS]: true,
   [STORAGE.ENABLE_WRITE_ASSIST]: true,
+  [STORAGE.MEMORY_MODE]: 'enabled',
   [STORAGE.ENABLED_MENUS]: { page: true, selection: true, link: true, editable: true },
   [STORAGE.THEME]: '',
   [STORAGE.TTS_LANG]: '',
@@ -82,6 +89,17 @@ export const DEFAULTS = {
 
 const SENSITIVE_KEYS = new Set([STORAGE.TOKEN, STORAGE.SPACE_ENDPOINT, STORAGE.JEV_API_KEY, STORAGE.JEV_API_URL]);
 
+/** The two `memory_mode` values /zo/ask accepts (OpenAPI, 2026-12-06). */
+export const MEMORY_MODES = ['enabled', 'off'];
+
+/** Resolve the `memory_mode` value for a turn. Incognito always wins: a
+ *  private window must never read or write the workspace's memory, whatever
+ *  the saved setting says. Everything else follows the user's toggle.
+ *  Pure — unit-tested directly. */
+export function resolveMemoryMode({ configured, incognito } = {}) {
+  if (incognito) return 'off';
+  return configured === 'off' ? 'off' : 'enabled';
+}
 /** The Jev decide endpoint default — lives here (not in DEFAULTS) because it
  *  is Advanced-only and rides storage.local via SENSITIVE_KEYS routing. */
 DEFAULTS[STORAGE.JEV_API_URL] = 'https://api.typesafe.ai/v1/systemone';

@@ -23,6 +23,8 @@ export const ConfigSchema = z.object({
   zoActiveMode: z.string(),
   zoAccessToken: z.string(),
   enableScreenshots: z.boolean(),
+  // 0.3.8 — /zo/ask `memory_mode` (workspace memory for a co-browse turn).
+  zoMemoryMode: z.enum(["enabled", "off"]).optional(),
   enabledMenus: z.record(z.string(), z.boolean()),
   // !handoff run budget (#158) — config-resident so it is user-tunable.
   cobrowse_handoff_budget: z.object({
