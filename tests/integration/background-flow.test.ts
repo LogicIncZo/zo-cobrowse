@@ -126,6 +126,37 @@ describe("background streaming pipeline", () => {
     expect(req.body.stream).toBe(true);
     expect(req.body.input).toContain("hi");
   });
+  it("ASK_ZO carries memory_mode:'off' when the panel turns workspace memory off", async () => {
+    fm.handle(() => sseResponse(zoSseText({ text: "ok" })));
+    const rec = connectRecorder();
+    rec.post({ sessionId: 2, type: "ASK_ZO", userQuery: "hi", modeId: "ask", chatId: "chat-m1", memoryMode: "off" });
+    await waitUntil(() => rec.seen.some((m) => m.type === "STREAM_DONE"));
+    const req = fm.requests[fm.requests.length - 1];
+    expect(req.url).toBe("https://api.zo.computer/zo/ask");
+    expect(req.body.memory_mode).toBe("off");
+  });
+
+  it("ASK_ZO defaults memory_mode to 'enabled' and forces 'off' for an incognito tab", async () => {
+    fm.handle(() => sseResponse(zoSseText({ text: "ok" })));
+    const rec = connectRecorder();
+    rec.post({ sessionId: 3, type: "ASK_ZO", userQuery: "hi", modeId: "ask", chatId: "chat-m2" });
+    await waitUntil(() => rec.seen.some((m) => m.type === "STREAM_DONE"));
+    expect(fm.requests[fm.requests.length - 1].body.memory_mode).toBe("enabled");
+
+    const tab = bus.tabs.registerTab({ url: "https://example.com/", title: "Private", active: true, incognito: true, windowId: 9, currentWindow: false });
+    const rec2 = connectRecorder();
+    rec2.post({
+      sessionId: 4,
+      type: "ASK_ZO",
+      userQuery: "hi",
+      modeId: "ask",
+      chatId: "chat-m3",
+      memoryMode: "enabled",
+      pageContext: { tabId: tab.id },
+    });
+    await waitUntil(() => rec2.seen.some((m) => m.type === "STREAM_DONE"));
+    expect(fm.requests[fm.requests.length - 1].body.memory_mode).toBe("off");
+  });
 
   it("#426 F2: a manual ACTION turn answered with bare prose flags actionless on STREAM_DONE", async () => {
     // Prose-only answer for an action-intent query ("Click …") — no envelope

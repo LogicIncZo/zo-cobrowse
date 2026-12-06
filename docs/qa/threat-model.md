@@ -110,6 +110,20 @@ relies on the model obeying instructions.
   ignored.
 - **Residual:** the page sees what is accepted into its own field — inherent.
 
+### Workspace memory (`memory_mode`, 0.3.8)
+
+- **Threat:** Zo's workspace memory is read and written on every turn by
+  default, so page-derived facts can persist server-side; a private browsing
+  session that used memory would leak incognito activity into the workspace.
+- **Containment:** the turn-level `memory_mode` is explicit on every ask
+  (`resolveMemoryMode`, `lib/config.js`); the panel toggle + Settings switch
+  persist in `storage.sync` (not a secret, not `storage.local`); incognito
+  tabs are forced `off` in the background before the body is built, whatever
+  the setting says. No new transport, endpoint, or stored payload.
+- **Residual:** outside incognito, memory contents are the user's own setting
+  and live in the Zo workspace, outside the extension's control — turning the
+  switch off stops new recall/write but does not purge what Zo already holds.
+
 ### Settings & storage (`lib/config.js`, options)
 
 - **Threat:** secrets on the wrong storage path or riding exports/logs.

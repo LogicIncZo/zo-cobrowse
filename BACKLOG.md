@@ -14,6 +14,45 @@
 
 After 0.3.5: charter **accessibility round 1 + UX round closure** as the following review slate, before 0.9.0 feature work (reviews audit finished surfaces — the 0.3.0 precedent).
 
+## 🎯 0.3.8 — shipped 2026-12-06 (platform catch-up: workspace memory + model catalog)
+
+A PATCH-train release (the chartered small-features exception; MINOR stays the
+default for big slates) after two months on 0.3.7.1. Two documented `/zo/ask`
+and catalog capabilities the extension had been ignoring, plus the model list
+catching up to a year of retirements. Spec-free, like the other point fixes.
+
+- **`memory_mode`** — `/zo/ask` has accepted `memory_mode: 'enabled' | 'off'`
+  since at least 0.3.7, and the extension never sent it, so every turn used
+  workspace memory with no opt-out. Now: sticky **🧠 Memory** toggle at the end
+  of the tab-strip row (`storage.sync` `zoMemoryMode`, `storage.onChanged`-
+  mirrored), the same switch in Settings → Features, an inspector chip, and
+  the field on both ask paths. **Incognito tabs are forced `off`** in the
+  background (`resolveMemoryMode`) — a private window never reads or writes
+  workspace memory. Threat-model entry added (memory is a new egress surface).
+  Live turn probe still owed on the next QA round (no access token in the
+  release environment; contract verified against the published OpenAPI
+  2026-12-06).
+- **Model catalog catch-up** — `lib/models.js` (pure, 17 tests):
+  `modelIdOf` (the catalog's `value` and `/models/available`'s `model_name`
+  are the same public id), `modelOptionLabel` (Free / Premium / BYOK suffixes
+  from the new `type`), `migrateModelId` (follows `deprecation_map`, 5 hops,
+  cycle-safe) and `chatModelsFromCatalog` (media models filtered out). The
+  sidepanel select and the Settings select both migrate a saved-but-retired id,
+  re-save it, and say so; Settings also lists models from the public catalog
+  when no token is stored — and now fails honestly (`HTTP 403`) instead of
+  reporting "No token" when the token is merely rejected. New
+  `GET_MODEL_CATALOG` message serves the cached public catalog document
+  (registered in `tests/schemas/messages.ts`).
+- **Drift re-pin (2026-12-06)** — 19 soft findings, 0 hard: MCP gained
+  `use_integration` + `use_app_google_calendar`, lost `edit_file_llm`;
+  `create_automation`'s `delivery_method` enum lost `""`; the catalog moved to
+  `value`-keyed choices with reasoning metadata and `image_provider_model_ids`.
+  Nothing the extension calls changed shape.
+- **Versioning note** — the written policy says features bump MINOR; this
+  slate is small parity work on the live 0.3.x train (0.4.0 would imply a
+  milestone the roadmap doesn't have before 0.9.0), so it rides PATCH as the
+  0.2.9 precedent did.
+
 ## 🎯 0.3.7 — shipped 2026-09-27 (skill lifecycle: versioned product skill)
 
 Spec PR [#410](https://github.com/LogicIncZo/zo-cobrowse/pull/410) (spec: `docs/superpowers/specs/2026-09-27-0.3.7.0-skill-lifecycle-design.md`); tickets [#411](https://github.com/LogicIncZo/zo-cobrowse/issues/411)–[#416](https://github.com/LogicIncZo/zo-cobrowse/issues/416), milestone `0.3.7`, one zo-loop cycle each. **#411 skill package expansion** (PR [#417](https://github.com/LogicIncZo/zo-cobrowse/pull/417)): bundled skill went multi-file — lean overview + catalog, `references/protocol.md` (verbatim protocol), `references/features.md` (full shipped-behavior canon); inventory lint incl. a modes.js-derived icon-drift net. **#412 multi-file install + onInstalled sync** (PR [#418](https://github.com/LogicIncZo/zo-cobrowse/pull/418)): proactive install/update sync (MCP `write_file` per file, canary read-back, best-effort references with per-file status), atomic SKILL.md restructure, state Zod contract, About-card + debug-ring surfacing; found+fixed the unguarded canary read (`mcpToolCall` throws on isError — was escaping into the stream path). **#413 legacy `skill/` retired** (PR [#419](https://github.com/LogicIncZo/zo-cobrowse/pull/419)). **#414 read-turn pointer, probe-decided** (PR [#420](https://github.com/LogicIncZo/zo-cobrowse/pull/420)): live probe — Zo reads the skill when a turn mentions it; without a mention it never consults workspace skills (and contradicted the human-checkpoint design) → one-line `READ_SKILL_POINTER` rides read turns on verified install. **#415 persona_id lane** (PR [#421](https://github.com/LogicIncZo/zo-cobrowse/pull/421)): spike GO (composition with custom inline system + rotation between real threads; invented con_* ids 404) → per-builtin-Mode personas (hash-named, adopt-by-name-safe), inline system drops on verified byte-equal match with no user routing, inspector parity, one pinned sync attempt per version. **#416** docs + release prep (this release). **0.3.7.1 stabilization** (issue [#426](https://github.com/LogicIncZo/zo-cobrowse/issues/426), PR [#427](https://github.com/LogicIncZo/zo-cobrowse/pull/427)): narration-led action envelopes were dropped by the whole-string fence anchor — root-caused by the new debug-conversation workflow on a live Jev turn, fixed test-first (fence scan last-to-first + narration→reasoning, actionless-turn ⚠️ flag + persist, fence-aware streaming suppression).

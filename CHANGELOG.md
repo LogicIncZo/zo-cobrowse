@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
+## [0.3.8.0] — 2026-12-06
+
+### Added
+
+- **Workspace memory control per turn (`memory_mode`).** `/zo/ask` accepts
+  `memory_mode: 'enabled' | 'off'`; the extension never sent it. It now rides
+  every turn: a 🧠 Memory toggle at the end of the tab-strip row (sticky,
+  `storage.sync`), the same switch in Settings → Features, and an inspector
+  chip stating which way the turn runs. **Incognito windows always send
+  `off`** whatever the setting says — a private window cannot read or write
+  workspace memory. Contract source: the published OpenAPI (fetched
+  2026-12-06) and `extension/AGENTS.md`; the live turn probe needs an access
+  token and is the first QA item on the next round.
+- **The model picker follows retirements.** `/models/catalog` publishes
+  `deprecation_map` (20+ retired ids today, including every pre-6 OpenAI
+  alias). A saved model id that is no longer in `/models/available` is chased
+  through the map (5 hops max, cycle-safe) and re-saved, with a one-line
+  system note in the chat — instead of an empty select and a turn that fails
+  with "Unknown model". Pure half: `extension/lib/models.js`; the new
+  `GET_MODEL_CATALOG` message serves the cached public catalog document, so a
+  healthy selection costs no extra round-trip and needs no token.
+- **Model list without an access token.** A missing or rejected token no
+  longer blanks the Default Model select in Settings: the public catalog names
+  the same chat models, so the picker falls back to it and says so.
+
+### Changed
+
+- **Model options carry their tier.** `/models/available` now types models
+  `free` or `subscribers`; both pickers render `— Free` / `— Premium`, so a
+  paid selection is never a surprise.
+- **Zo API drift re-pinned** to the 2026-12-06 surface: 19 soft findings
+  (MCP `use_integration` + `use_app_google_calendar` added, `edit_file_llm`
+  removed, `create_automation`'s `delivery_method` enum narrowed, the catalog
+  moved to `value`-keyed choices with reasoning metadata). Nothing the
+  extension calls changed shape; `create_automation` is no longer reachable
+  from the extension except through a Zo turn.
+
 ## [0.3.7.1] — 2026-09-27
 
 ### Fixed

@@ -91,8 +91,11 @@ test.describe("error & cancel paths", () => {
     await clearRecordedRequests();
     await sendQuery(h.panel, "what is this page?");
     await waitForTurnComplete(h.panel, 20_000);
+    // The last footer may be a stale one from an earlier test, so "turn 1 is
+    // over" is the ASK landing on the wire — not the footer becoming visible.
+    await expect.poll(async () => (await recordedAsks()).length, { timeout: 15_000 }).toBe(1);
     await sendQuery(h.panel, "and summarize it");
-    await waitForTurnComplete(h.panel, 20_000);
+    await expect.poll(async () => (await recordedAsks()).length, { timeout: 15_000 }).toBe(2);
     const asks = await recordedAsks();
     expect(asks.length).toBeGreaterThanOrEqual(2);
     const [, second] = asks.slice(-2);

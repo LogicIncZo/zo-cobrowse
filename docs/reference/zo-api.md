@@ -30,6 +30,7 @@ this is the "AI Brain" channel.
 | `persona_id` | string | ❌ | Override persona (see `GET /personas/available`) |
 | `output_format` | object | ❌ | JSON Schema for structured output — when set, `output` becomes an object instead of a string |
 | `stream` | boolean | ❌ | Enable SSE streaming. Defaults to `false` |
+| `memory_mode` | `"enabled"` \| `"off"` | ❌ | Workspace memory for this turn. Omitted = `enabled`. `off` runs the turn with no recall and no write — the extension sends it on every ask and forces `off` in incognito windows |
 
 **Response (non-streaming):**
 
@@ -71,7 +72,14 @@ Full public model catalog. **No auth required.** Cached for 5 minutes.
 
 Response extras: `default_chat_model_id`, `featured_model_ids`,
 `featured_models_are_free`, `featured_model_labels`, `promo_end_date`,
-`deprecation_map`.
+`deprecation_map`, `image_provider_model_ids`.
+
+Choices saw an id-key change in late 2026: each entry now carries `value`
+(the same public id `/models/available` calls `model_name`) plus `type`
+(`free` | `subscribers`, formerly `fast` | `capable`), `quality_tier`,
+`is_fast`, a `reasoning` block (levels/range), per-tier prices and
+`hide_from_ui`. `deprecation_map` maps retired ids to live successors — the
+picker follows it (`lib/models.js`).
 
 ### `GET /personas/available`
 
@@ -152,9 +160,10 @@ synthetic test fixtures.
 |---------|------------------|-----------------|----------|
 | `output_format` | First-class JSON Schema | Prompt-based JSON parse (fragile) | P0 |
 | `stream: true` | SSE typed events | **Used** — primary path | P1 (done) |
-| `GET /models/catalog` (no-auth) | Public catalog | Only `/models/available` is used | P2 |
-| `featured_models_are_free` | Free-model flag | Not checked | Low |
-| `deprecation_map` | Active→successor mapping | Not used | Low |
+| `GET /models/catalog` (no-auth) | Public catalog | **Used** — vision gate, retire map, tokenless picker | done |
+| `featured_models_are_free` | Free-model flag | Picker labels from `type` (`free`/`subscribers`) | done |
+| `deprecation_map` | Active→successor mapping | **Used** — saved ids migrate (`lib/models.js`) | done |
+| `memory_mode` | Per-turn workspace memory | **Used** — 🧠 toggle, incognito forced off | done |
 | Persona `model` override | Persona can set own model | Not honored | P3 |
 
 ## Known gotchas

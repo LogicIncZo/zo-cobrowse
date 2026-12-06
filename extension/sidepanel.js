@@ -16,6 +16,7 @@ import { SKILL_STATE_KEY } from './lib/protocol-skill.js';
 import { PERSONA_STORAGE_KEY, decidePersona } from './lib/persona-sync.js';
 import { assignRefs, disambiguatedLabel, ensureActiveTabRef, isBlankPage, thinTabExcerpts } from './lib/tab-contexts.js';
 import { visionModelSuggestion, modelVisionSupport, findModelEntry } from './lib/vision.js';
+import { modelIdOf, modelOptionLabel, migrateModelId } from './lib/models.js';
 import { extractUrls, MAX_LINK_CHIPS } from './lib/links.js';
 import { zoChatUrl, truncateId } from './lib/zo-links.js';
 import { WORKSPACE_ROOT, filterPickerEntries } from './lib/pickers.js';
@@ -88,6 +89,8 @@ const STORAGE_ACTIONS_KEY = 'zoQuickActions';
 
 // ---- Theme ----
 const THEME_STORAGE_KEY = 'cobrowse_theme';
+// 0.3.8 — workspace memory ('enabled' | 'off'), the /zo/ask `memory_mode` knob.
+const STORAGE_MEMORY_KEY = 'zoMemoryMode';
 let currentTheme = '';
 
 const THEMES = {
@@ -310,6 +313,12 @@ async function finishInit() {
       if (changes[STORAGE_ACTIONS_KEY]) {
         const actions = changes[STORAGE_ACTIONS_KEY].newValue;
         renderQuickActions(actions || []);
+      }
+      // 0.3.8: Settings can flip workspace memory — follow it live here too.
+      if (changes[STORAGE_MEMORY_KEY]) {
+        memoryModeOn = changes[STORAGE_MEMORY_KEY].newValue !== 'off';
+        renderMemoryToggle();
+        renderPromptInspector();
       }
       // Hot-reload the active Mode when it changes in storage (another tab
       // picked a different mode, or a test flipped it). Re-sync the dropdown
@@ -2181,6 +2190,11 @@ async function renderPromptInspector() {
   if (described.sections.some(s => s.id === 'screenshot')) {
     meta.appendChild(chip('📷', 'screenshot attached'));
   }
+  // 0.3.8: the memory lane rides the request body, not the prompt — still show
+  // it here so the preview states whether this turn recalls workspace memory.
+  if (typeof memoryModeOn === 'boolean') {
+    meta.appendChild(chip('🧠', memoryModeOn ? 'workspace memory' : 'memory off — stateless turn'));
+  }
   // #235: protocol-skill install state next to the tail it controls.
   if (described.protocolSkill) {
     const ps = described.protocolSkill;
@@ -2221,12 +2235,25 @@ async function fetchModelsAndPersonas() {
   const modelsResp = await chrome.runtime.sendMessage({ type: 'LIST_MODELS' });
   if (modelsResp?.success && Array.isArray(modelsResp.models)) {
     cachedModels = modelsResp.models; // Cache for label lookup in message footer
+    // 0.3.8: follow a saved-but-retired model forward via the catalog's
+    // `deprecation_map`. The document comes from the worker's session cache,
+    // so a healthy selection costs no extra round-trip.
+    if (config.selectedModel && !modelsResp.models.some((m) => modelIdOf(m) === config.selectedModel)) {
+      let catalog = null;
+      try { catalog = (await chrome.runtime.sendMessage({ type: 'GET_MODEL_CATALOG' }))?.catalog; } catch { /* offline */ }
+      const migrated = migrateModelId(config.selectedModel, modelsResp.models, catalog?.deprecation_map);
+      if (migrated.migrated) {
+        config.selectedModel = migrated.model;
+        try { await chrome.storage.sync.set({ zoModel: migrated.model }); } catch { /* session-only */ }
+        addSystemMessage(`🔁 ${migrated.from.split('/').pop()} was retired — switched to ${migrated.model.split('/').pop()}.`);
+      }
+    }
     modelSelect.innerHTML = '<option value="">Default model</option>';
     for (const m of modelsResp.models) {
       const opt = document.createElement('option');
-      // API returns { model_name, label, vendor, type, ... }
-      opt.value = m.model_name || m.id || '';
-      opt.textContent = m.label || m.name || m.model_name || m.id;
+      // /models/available → model_name; catalog-derived → the same public id.
+      opt.value = modelIdOf(m);
+      opt.textContent = modelOptionLabel(m);
       if (opt.value === config.selectedModel) opt.selected = true;
       modelSelect.appendChild(opt);
     }
@@ -3243,6 +3270,45 @@ function renderDomToggle() {
   if (wrap) wrap.classList.remove('hidden'); // the toggles must stay reachable
 }
 
+// 0.3.8 — workspace memory (#memory-toggle). Sticky like the DOM cap, but
+// talking to /zo/ask's `memory_mode`: 'enabled' (default) lets Zo recall and
+// update its workspace memory for the turn, 'off' runs it stateless. The
+// background forces 'off' for incognito tabs regardless of this toggle.
+let memoryModeOn = true;
+
+function renderMemoryToggle() {
+  const btn = document.getElementById('memory-toggle');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(memoryModeOn));
+  btn.classList.toggle('shot-toggle-on', memoryModeOn);
+  btn.textContent = memoryModeOn ? '🧠 Memory ✓' : '🚫 Memory';
+  btn.title = memoryModeOn
+    ? 'Workspace memory ON — Zo recalls and updates its workspace memory for this conversation. Click to run turns stateless.'
+    : 'Workspace memory OFF — every turn runs stateless (no recall, nothing written). Click to re-enable.';
+  const wrap = document.getElementById('tab-contexts');
+  if (wrap) wrap.classList.remove('hidden'); // the toggles must stay reachable
+}
+
+function toggleMemoryMode() {
+  memoryModeOn = !memoryModeOn;
+  try {
+    chrome.storage.sync.set({ [STORAGE_MEMORY_KEY]: memoryModeOn ? 'enabled' : 'off' });
+  } catch { /* storage unavailable — session-only */ }
+  renderMemoryToggle();
+  renderPromptInspector();
+}
+
+async function initMemoryToggle() {
+  const btn = document.getElementById('memory-toggle');
+  if (!btn) return;
+  btn.addEventListener('click', toggleMemoryMode);
+  try {
+    const saved = await chrome.storage.sync.get({ [STORAGE_MEMORY_KEY]: 'enabled' });
+    memoryModeOn = saved[STORAGE_MEMORY_KEY] !== 'off';
+  } catch { /* default on */ }
+  renderMemoryToggle();
+}
+
 function toggleDomContext() {
   domContextOn = !domContextOn;
   try {
@@ -3323,6 +3389,7 @@ function initTabStrip() {
   refreshOpenTabs();
   initShotToggle();
   initDomToggle();
+  initMemoryToggle(); // 0.3.8 workspace memory
   initRecipeLibraryButton(); // R3 (#257): 🧾 library popup
   // #62: panel-safe dropdowns (native select popups don't open on click in
   // the side-panel shell). The native selects stay as the data store.
@@ -6675,6 +6742,7 @@ sendQuery = async function() {
         ...(sendTabContexts.length ? { tabContexts: sendTabContexts } : {}),
         ...(turnSkills.length ? { skills: turnSkills } : {}),
         ...(turnFiles.length ? { workspaceFiles: turnFiles } : {}),
+        memoryMode: memoryModeOn ? 'enabled' : 'off',
         // #165: the runId rides ONLY the run's own chat's sends — a manual
         // query in another chat must never be conscripted as a handoff turn.
         ...(activeHandoffRun && activeId === activeHandoffRun.chatId
@@ -6723,6 +6791,7 @@ sendQuery = async function() {
     ...(sendTabContexts.length ? { tabContexts: sendTabContexts } : {}),
     ...(turnSkills.length ? { skills: turnSkills } : {}),
     ...(turnFiles.length ? { workspaceFiles: turnFiles } : {}),
+    memoryMode: memoryModeOn ? 'enabled' : 'off',
   });
 
   // Persist the echoed thread id for this chat (before any early return).

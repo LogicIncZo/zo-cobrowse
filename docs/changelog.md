@@ -6,7 +6,20 @@ This page mirrors everything **unreleased** on `dev`.
 
 ## Unreleased
 
-_Nothing unreleased — the latest is [0.3.7.1](#changelog-v0371)._
+_Nothing unreleased — the latest is [0.3.8.0](#changelog-v0380)._
+
+## [0.3.8.0] — 2026-12-06 {#changelog-v0380}
+
+### Added
+
+- **Workspace memory control per turn (`memory_mode`).** `/zo/ask` takes `memory_mode: 'enabled' | 'off'` and the extension never sent it. Now: a 🧠 Memory toggle in the tab-strip row (sticky, synced), the same switch in Settings → Features, and an inspector chip naming the mode. **Incognito windows always run `off`** — a private window cannot read or write workspace memory.
+- **The model picker follows retirements.** A saved model id missing from `/models/available` is chased through the catalog's `deprecation_map` (5 hops, cycle-safe) and re-saved with a one-line chat note, instead of an empty select and an "Unknown model" failure. New `GET_MODEL_CATALOG` message serves the cached public document.
+- **Model list without an access token.** The Settings picker falls back to the public catalog instead of blanking out.
+
+### Changed
+
+- **Model options carry their tier** — `— Free` / `— Premium` from the new `free`/`subscribers` typing.
+- **Zo API drift re-pinned** to 2026-12-06 (19 soft findings: 2 MCP tools added, `edit_file_llm` removed, `create_automation` enum narrowed, catalog moved to `value`-keyed choices). Nothing the extension calls changed shape.
 
 ## [0.3.7.1] — 2026-09-27 {#changelog-v0371}
 

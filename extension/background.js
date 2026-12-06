@@ -11,6 +11,8 @@ import {
 } from './lib/modes.js';
 import { buildPrompt } from './lib/prompt.js';
 import { shouldDowngradeToJsonDisabled } from './lib/intent.js';
+import { resolveMemoryMode } from './lib/config.js';
+import { chatModelsFromCatalog } from './lib/models.js';
 import { BUNDLED_SKILL_PATH, BUNDLED_REFERENCE_PATHS, PROTOCOL_SKILL_PATH, PROTOCOL_SKILL_DIR, SKILL_STATE_KEY, injectVersion, parseInstalledVersion, workspaceReferencePath } from './lib/protocol-skill.js';
 import { PERSONA_STORAGE_KEY, PERSONA_STATE_KEY, decidePersona, parsePersonaId, personaNameFor, planPersonaSweep } from './lib/persona-sync.js';
 import { parseZoOutput, stripCodeFence } from './lib/parse-output.js';
@@ -274,6 +276,10 @@ const DEFAULTS = {
   zoAccessToken: '',
   enableScreenshots: true,  // global kill-switch; per-Mode tiers also gate capture
   enableWriteAssist: true,  // textarea write-assist floating icon (content script)
+  // Workspace memory (0.3.8): official /zo/ask `memory_mode`. 'enabled' (API
+  // default) lets Zo recall + update workspace memory; 'off' runs stateless.
+  // Incognito tabs are forced off regardless (resolveMemoryMode).
+  zoMemoryMode: 'enabled',
   enabledMenus: {        // which context menu items are active
     page: true,
     selection: true,
@@ -320,6 +326,25 @@ function msgThreadId(conversationId) {
 function senderTabId(sender) {
   const url = (sender && sender.tab && sender.tab.url) || '';
   return /^(chrome-extension|chrome|about|edge|devtools):/i.test(url) ? undefined : sender?.tab?.id;
+}
+
+/** Is this tab running in an incognito (private) window? Best-effort: a
+ *  missing/dead tab id, or a browser without the API, is not incognito. */
+async function isIncognitoTab(tabId) {
+  if (!tabId || !chrome?.tabs?.get) return false;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    return !!tab?.incognito;
+  } catch {
+    return false;
+  }
+}
+
+/** The `memory_mode` value for one turn (0.3.8). An incognito tab always
+ *  wins (off); otherwise the panel's per-turn choice, else the saved setting. */
+async function resolveMemoryModeFor({ tabId, requested } = {}) {
+  const incognito = await isIncognitoTab(tabId);
+  return resolveMemoryMode({ configured: requested || config.zoMemoryMode, incognito });
 }
 
 // ---- Debug diagnostics (#67) ----
@@ -397,7 +422,7 @@ async function shareDiagnostics() {
 
 // ---- Init ----
 chrome.storage.sync.get(
-  ['zoApiUrl', 'zoModel', 'zoPersonaId', 'zoActiveMode', 'enableScreenshots', 'enableWriteAssist', 'enabledMenus', 'cobrowse_handoff_budget', 'zoWebOrigin', 'jevEnabled', 'jevModel', 'jevPickConfidence', 'jevDoneConfidence'],
+  ['zoApiUrl', 'zoModel', 'zoPersonaId', 'zoActiveMode', 'enableScreenshots', 'enableWriteAssist', 'enabledMenus', 'cobrowse_handoff_budget', 'zoWebOrigin', 'jevEnabled', 'jevModel', 'jevPickConfidence', 'jevDoneConfidence', 'zoMemoryMode'],
   (result) => {
     if (result.zoApiUrl) config.zoApiUrl = result.zoApiUrl;
     if (result.zoModel) config.zoModel = result.zoModel;
@@ -405,6 +430,7 @@ chrome.storage.sync.get(
     if (result.zoActiveMode) config.zoActiveMode = result.zoActiveMode;
     if (result.enableScreenshots !== undefined) config.enableScreenshots = result.enableScreenshots;
     if (result.enableWriteAssist !== undefined) config.enableWriteAssist = result.enableWriteAssist;
+    if (result.zoMemoryMode !== undefined) config.zoMemoryMode = result.zoMemoryMode;
       if (result.enabledMenus) config.enabledMenus = { ...config.enabledMenus, ...result.enabledMenus };
     // #158: a stored handoff budget overrides the config default.
     if (result.cobrowse_handoff_budget) config.cobrowse_handoff_budget = { ...config.cobrowse_handoff_budget, ...result.cobrowse_handoff_budget };
@@ -444,6 +470,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     if (changes.enabledMenus?.newValue) { config.enabledMenus = { ...config.enabledMenus, ...changes.enabledMenus.newValue }; recreateContextMenus(); }
   if (changes.enableScreenshots?.newValue !== undefined) config.enableScreenshots = changes.enableScreenshots.newValue;
   if (changes.enableWriteAssist?.newValue !== undefined) config.enableWriteAssist = changes.enableWriteAssist.newValue;
+  if (changes.zoMemoryMode?.newValue !== undefined) config.zoMemoryMode = changes.zoMemoryMode.newValue;
   // Jev knobs (0.3.4 Lane J) — sync side.
   if (changes.jevEnabled?.newValue !== undefined) config.jevEnabled = changes.jevEnabled.newValue;
   if (changes.jevModel?.newValue) config.jevModel = changes.jevModel.newValue;
@@ -481,7 +508,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return true;
     }
     case 'ASK_ZO': {
-      askZo(request.pageContext, request.userQuery, request.modelName, request.personaId, request.modeId, request.customModes, request.effectiveTier, request.modeOverrides, request.conversationId, request.skills, request.workspaceFiles, !!request.shotOnly).then(sendResponse);
+      askZo(request.pageContext, request.userQuery, request.modelName, request.personaId, request.modeId, request.customModes, request.effectiveTier, request.modeOverrides, request.conversationId, request.skills, request.workspaceFiles, !!request.shotOnly, request.memoryMode).then(sendResponse);
       return true;
     }
     case 'RECREATE_CONTEXT_MENUS':
@@ -514,6 +541,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       // #25: the sidepanel asks for the no-auth catalog to show a vision-model
       // suggestion when the user picks Visual mode without a vision model.
       fetchModelCatalog().then((models) => sendResponse({ success: true, models }));
+      return true;
+    }
+    case 'GET_MODEL_CATALOG': {
+      // 0.3.8: the full public catalog document (models + deprecation_map),
+      // served from the same session cache as GET_VISION_CATALOG — a saved
+      // but retired model id is followed forward instead of failing the turn.
+      fetchCatalogDoc()
+        .then((doc) => sendResponse(doc ? { success: true, catalog: doc } : { success: false, error: 'catalog unavailable' }))
+        .catch((err) => sendResponse({ success: false, error: err.message }));
       return true;
     }
     case 'LIST_PERSONAS': {
@@ -918,18 +954,25 @@ function makeActionEval(action) {
     const a = ${a};
     try {
       if (a.type === 'navigate' || a.type === 'done') return { ok: true, type: a.type };
-      let el = a.selector ? document.querySelector(a.selector) : null;
-      if (a.selector && !el) {
-        // Playwright :has-text()/:text() fallback — not valid CSS.
-        const hm = a.selector.match(/:has-text\(\s*["']([^"']+)["']\s*\)|:text\(\s*["']([^"']+)["']\s*\)/i);
+      let el = null;
+      try { el = a.selector ? document.querySelector(a.selector) : null; } catch (_e) { el = null; }
+      if (a.type === 'click' && a.selector && !el) {
+        // Click-only: the clickable-list text fallback must never resolve a
+        // FILL target (a value could land on a button) — fill/extract cues
+        // fall through to Path 2, whose field ladder owns them. The cue forms
+        // (:has-text()/:text()/text=) are not valid CSS, so the querySelector
+        // above throws for them; match by visible text instead.
+        const hm = a.selector.match(/:has-text\\(\\s*["']([^"']+)["']\\s*\\)|:text\\(\\s*["']([^"']+)["']\\s*\\)|^\\s*text\\s*=\\s*(?:"([^"]+)"|'([^']+)'|(.*\\S))\\s*$/i);
         if (hm) {
-          const ht = (hm[1] || hm[2]).toLowerCase().trim();
+          const ht = String(hm[1] || hm[2] || hm[3] || hm[4] || hm[5] || '').toLowerCase().trim();
           for (const c of document.querySelectorAll('a, button, [role=button], [onclick], input[type=submit], input[type=button]')) {
             if ((c.textContent || '').trim().toLowerCase().includes(ht)) { el = c; break; }
           }
         }
       }
-      if (a.selector && !el) return { ok: false, error: 'Element not found: ' + a.selector, type: a.type };
+      if (!el && (a.type === 'click' || a.type === 'fill' || a.type === 'extract')) {
+        return { ok: false, error: a.selector ? ('Element not found: ' + a.selector) : ('no selector for ' + a.type), type: a.type };
+      }
       switch (a.type) {
         case 'click':
           el.scrollIntoView({ block: 'center' });
@@ -1616,6 +1659,8 @@ async function _askZoStreamImpl(port, msg) {
         model_name: (modelName || config.zoModel) || undefined,
         // Per-chat thread id first (chat tabs); the global covers ambient callers.
         conversation_id: (loop.threadId ?? zoConversationId) || undefined,
+        // 0.3.8: official /zo/ask field — 'off' runs the turn stateless.
+        memory_mode: await resolveMemoryModeFor({ tabId: msg?.pageContext?.tabId, requested: msg?.memoryMode }),
         stream: true,
         ...(resolvedPersonaId ? { persona_id: resolvedPersonaId } : {}),
       }),
@@ -2168,7 +2213,7 @@ function emitPullTrace(port, sid, req, target, fu, n) {
   });
 }
 
-async function askZo(pageContext, userQuery, modelName, personaId, modeId, customModes, effectiveTier, modeOverrides, conversationId, skills, workspaceFiles, shotOnly) {
+async function askZo(pageContext, userQuery, modelName, personaId, modeId, customModes, effectiveTier, modeOverrides, conversationId, skills, workspaceFiles, shotOnly, memoryMode) {
   if (!config.zoAccessToken) {
     return { error: '❌ Zo access token not configured. Open extension settings to set it up.' };
   }
@@ -2200,6 +2245,7 @@ async function askZo(pageContext, userQuery, modelName, personaId, modeId, custo
         input: prompt,
         model_name: (modelName || config.zoModel) || undefined,
         conversation_id: threadId || undefined,
+        memory_mode: await resolveMemoryModeFor({ tabId: pageContext?.tabId, requested: memoryMode }),
         ...(resolvedPersonaId ? { persona_id: resolvedPersonaId } : {}),
       }),
     });
@@ -2235,11 +2281,12 @@ async function listModels() {
   if (!config.zoAccessToken) return { error: 'No token' };
   try {
     const r = await fetch(`${apiOrigin()}/models/available`, {
-      headers: { Authorization: `Bearer ${config.zoAccessToken}` }
+      headers: { Authorization: `Bearer ${config.zoAccessToken}` },
     });
-    if (!r.ok) return { error: `HTTP ${r.status}` };
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
-    // API returns { models: [{ model_name, label, vendor, ... }], featured_models_are_free }
+    // { models: [{ model_name, label, vendor, type, priority, context_window, is_byok }] }
+    // type is 'free' | 'subscribers' since the 2026-09 catalog refresh.
     return { success: true, models: data.models || [] };
   } catch (err) {
     return { error: err.message };
@@ -2247,26 +2294,32 @@ async function listModels() {
 }
 
 /**
- * Fetch the no-auth model catalog (/models/catalog) and cache it for the
- * vision gate (#25). The catalog carries `supports_images` per model.
- * The session-backed cache (#73) deduplicates concurrent callers and
- * survives SW restarts. Returns the models array or null on hard failure
- * (null is a cache MISS — the next call retries; the gate falls back to
- * 'unknown' → captures anyway).
+ * Fetch the no-auth model catalog (/models/catalog) and cache the whole
+ * document. It carries `supports_images` per model (the vision gate, #25),
+ * plus `deprecation_map` and `featured_models_are_free` (the picker, 0.3.8).
+ * The session-backed cache (#73) deduplicates concurrent callers and survives
+ * SW restarts. Returns the document or null on hard failure (null is a cache
+ * MISS — the next call retries).
  */
-async function fetchModelCatalog(force = false) {
+async function fetchCatalogDoc(force = false) {
   return catalogCacheStore.get(async () => {
     try {
-      const catalogUrl = `${apiOrigin()}/models/catalog`;
-      const r = await fetch(catalogUrl);
+      const r = await fetch(`${apiOrigin()}/models/catalog`);
       if (!r.ok) return null;
       const data = await r.json();
-      return Array.isArray(data.models) ? data.models : [];
+      return data && typeof data === 'object' ? data : null;
     } catch (err) {
-      console.debug('fetchModelCatalog:', err.message);
+      console.debug('fetchCatalogDoc:', err.message);
       return null;
     }
   }, force);
+}
+
+/** The models array half of the catalog — what the vision gate needs. */
+async function fetchModelCatalog(force = false) {
+  const doc = await fetchCatalogDoc(force);
+  if (Array.isArray(doc)) return doc; // legacy cache entry (pre-0.3.8 array)
+  return doc && Array.isArray(doc.models) ? doc.models : null;
 }
 
 // ---- MCP client (#28 pickers) ----
@@ -4567,14 +4620,26 @@ async function probeClickTarget(tabId, selector) {
   }
 }
 
-function probeExpr(sel) {
-  return '(function(){var el=document.querySelector(' + JSON.stringify(sel) + ');'
-    + 'if(!el)return null;'
-    + 'return{form:!!el.closest("form"),type:el.type||"",tag:(el.tagName||"").toLowerCase(),role:(el.getAttribute&&el.getAttribute("role"))||"",text:(el.textContent||el.value||"").trim().substring(0,40)};})()';
-}
-
 function probeFn(sel) {
-  const el = document.querySelector(sel);
+  // Resolve the click target the same way the executors do (makeActionEval /
+  // content.js resolveClickTarget): CSS first, then the Playwright cue forms
+  // (:has-text("…") / :text("…") / bare text=…). A null probe here fails OPEN
+  // (isSensitiveSubmitProbe(null) → false), so a cue the executor CAN resolve
+  // but this probe cannot would bypass the #26 sensitive-submit backstop
+  // exactly where clicks are most dangerous. Self-contained: this function is
+  // serialized into the page by chrome.scripting.executeScript.
+  var el = null;
+  try { el = sel ? document.querySelector(sel) : null; } catch (_e) { el = null; }
+  if (!el && sel) {
+    var m = sel.match(/:has-text\(\s*["']([^"']+)["']\s*\)|:text\(\s*["']([^"']+)["']\s*\)|^\s*text\s*=\s*(?:"([^"]+)"|'([^']+)'|(.*\S))\s*$/i);
+    if (m) {
+      var cue = String(m[1] || m[2] || m[3] || m[4] || m[5] || '').toLowerCase().trim();
+      var list = document.querySelectorAll('a, button, [role=button], [onclick], input[type=submit], input[type=button]');
+      for (var i = 0; i < list.length; i++) {
+        if ((list[i].textContent || '').trim().toLowerCase().includes(cue)) { el = list[i]; break; }
+      }
+    }
+  }
   if (!el) return null;
   return {
     form: !!el.closest('form'),
@@ -4583,6 +4648,12 @@ function probeFn(sel) {
     role: (el.getAttribute && el.getAttribute('role')) || '',
     text: (el.textContent || el.value || '').trim().substring(0, 40),
   };
+}
+
+function probeExpr(sel) {
+  // Serialize the SAME probeFn the executeScript path runs — one probe
+  // implementation, two transports (CDP eval / executeScript), no drift.
+  return '(' + probeFn.toString() + ')(' + JSON.stringify(sel) + ')';
 }
 
 async function executeActions(actions, tabId, opts = {}) {
@@ -4792,7 +4863,10 @@ function executeDomAction(action) {
   // and cannot close over module scope.
   const resolveFieldTarget = (target, selector) => {
     if (selector) {
-      const el = document.querySelector(selector);
+      // An invalid/pseudo selector must fall through to the cue ladder, not
+      // throw — fill_form entries carry model-authored selectors.
+      let el = null;
+      try { el = document.querySelector(selector); } catch (_e) { /* not CSS */ }
       if (el) return el;
     }
     const t = String(target || '').trim().toLowerCase();
@@ -4847,19 +4921,23 @@ function executeDomAction(action) {
     return candidates.length ? pickVisible(candidates) : null;
   };
   return new Promise((resolve, reject) => {
-    let el = action.selector ? document.querySelector(action.selector) : null;
-    if (!el && action.selector) {
-      // Playwright :has-text()/:text() fallback — not valid CSS.
-      const hm = action.selector.match(/:has-text\(\s*["']([^"']+)["']\s*\)|:text\(\s*["']([^"']+)["']\s*\)/i);
+    let el = null;
+    try { el = action.selector ? document.querySelector(action.selector) : null; } catch (_e) { el = null; }
+    if (action.type === 'click' && !el && action.selector) {
+      // Click-only text fallback — same rule as makeActionEval: a fill must
+      // never resolve through the clickable list.
+      const hm = action.selector.match(/:has-text\(\s*["']([^"']+)["']\s*\)|:text\(\s*["']([^"']+)["']\s*\)|^\s*text\s*=\s*(?:"([^"]+)"|'([^']+)'|(.*\S))\s*$/i);
       if (hm) {
-        const ht = (hm[1] || hm[2]).toLowerCase().trim();
+        const ht = String(hm[1] || hm[2] || hm[3] || hm[4] || hm[5] || '').toLowerCase().trim();
         for (const c of document.querySelectorAll('a, button, [role=button], [onclick], input[type=submit], input[type=button]')) {
           if ((c.textContent || '').trim().toLowerCase().includes(ht)) { el = c; break; }
         }
       }
     }
-    if (!el && action.selector) {
-      reject(new Error(`Element not found: ${action.selector}`));
+    // fill_form is exempt: its selectors are per-entry (values[].selector) and
+    // the inlined resolveFieldTarget reports per-field misses.
+    if (!el && (action.type === 'click' || action.type === 'fill' || action.type === 'extract')) {
+      reject(new Error(action.selector ? `Element not found: ${action.selector}` : `no selector for ${action.type}`));
       return;
     }
     switch (action.type) {

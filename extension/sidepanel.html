@@ -130,6 +130,11 @@
              pointer only), whatever the Mode or context policy decides. -->
         <button id="dom-toggle" class="shot-toggle" type="button" aria-pressed="true"
                 title="Page DOM attached to messages — OFF sends the URL/title pointer only (privacy / token cap)">🧩 DOM ✓</button>
+        <!-- 0.3.8: workspace-memory control — /zo/ask `memory_mode`. ON lets Zo
+             recall/update its workspace memory for the conversation; OFF runs
+             every turn stateless. Incognito tabs are always off. -->
+        <button id="memory-toggle" class="shot-toggle" type="button" aria-pressed="true"
+                title="Workspace memory — ON: Zo recalls and updates its workspace memory. OFF: turns run stateless (incognito is always off)">🧠 Memory ✓</button>
         <!-- R3 (#257): the recipe library popup — browse/run/rename/delete/
              import saved flows, export them as a Zo skill. -->
         <button id="recipe-lib-btn" class="shot-toggle" type="button" aria-haspopup="dialog" aria-expanded="false"
