@@ -96,9 +96,12 @@ describe("sidepanel model/persona selectors", () => {
     expect(code).toContain('chrome.storage.sync');
   });
 
-  it("maps model_name/label from API response", () => {
-    expect(code).toContain('m.model_name');
-    expect(code).toContain('m.label');
+  it("maps model ids/labels through lib/models.js (0.3.8 catalog shapes)", () => {
+    // /models/available keys on `model_name`; the public catalog on `value`.
+    // Both go through modelIdOf(), and the label gets the Free/Premium tier.
+    expect(code).toContain('modelIdOf(m)');
+    expect(code).toContain('modelOptionLabel(m)');
+    expect(code).toContain('cachedModels = modelsResp.models');
   });
 });
 

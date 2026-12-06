@@ -11,6 +11,8 @@ import {
 } from './lib/modes.js';
 import { buildPrompt } from './lib/prompt.js';
 import { shouldDowngradeToJsonDisabled } from './lib/intent.js';
+import { resolveMemoryMode } from './lib/config.js';
+import { chatModelsFromCatalog } from './lib/models.js';
 import { BUNDLED_SKILL_PATH, BUNDLED_REFERENCE_PATHS, PROTOCOL_SKILL_PATH, PROTOCOL_SKILL_DIR, SKILL_STATE_KEY, injectVersion, parseInstalledVersion, workspaceReferencePath } from './lib/protocol-skill.js';
 import { PERSONA_STORAGE_KEY, PERSONA_STATE_KEY, decidePersona, parsePersonaId, personaNameFor, planPersonaSweep } from './lib/persona-sync.js';
 import { parseZoOutput, stripCodeFence } from './lib/parse-output.js';
@@ -274,6 +276,10 @@ const DEFAULTS = {
   zoAccessToken: '',
   enableScreenshots: true,  // global kill-switch; per-Mode tiers also gate capture
   enableWriteAssist: true,  // textarea write-assist floating icon (content script)
+  // Workspace memory (0.3.8): official /zo/ask `memory_mode`. 'enabled' (API
+  // default) lets Zo recall + update workspace memory; 'off' runs stateless.
+  // Incognito tabs are forced off regardless (resolveMemoryMode).
+  zoMemoryMode: 'enabled',
   enabledMenus: {        // which context menu items are active
     page: true,
     selection: true,
@@ -320,6 +326,25 @@ function msgThreadId(conversationId) {
 function senderTabId(sender) {
   const url = (sender && sender.tab && sender.tab.url) || '';
   return /^(chrome-extension|chrome|about|edge|devtools):/i.test(url) ? undefined : sender?.tab?.id;
+}
+
+/** Is this tab running in an incognito (private) window? Best-effort: a
+ *  missing/dead tab id, or a browser without the API, is not incognito. */
+async function isIncognitoTab(tabId) {
+  if (!tabId || !chrome?.tabs?.get) return false;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    return !!tab?.incognito;
+  } catch {
+    return false;
+  }
+}
+
+/** The `memory_mode` value for one turn (0.3.8). An incognito tab always
+ *  wins (off); otherwise the panel's per-turn choice, else the saved setting. */
+async function resolveMemoryModeFor({ tabId, requested } = {}) {
+  const incognito = await isIncognitoTab(tabId);
+  return resolveMemoryMode({ configured: requested || config.zoMemoryMode, incognito });
 }
 
 // ---- Debug diagnostics (#67) ----
@@ -397,7 +422,7 @@ async function shareDiagnostics() {
 
 // ---- Init ----
 chrome.storage.sync.get(
-  ['zoApiUrl', 'zoModel', 'zoPersonaId', 'zoActiveMode', 'enableScreenshots', 'enableWriteAssist', 'enabledMenus', 'cobrowse_handoff_budget', 'zoWebOrigin', 'jevEnabled', 'jevModel', 'jevPickConfidence', 'jevDoneConfidence'],
+  ['zoApiUrl', 'zoModel', 'zoPersonaId', 'zoActiveMode', 'enableScreenshots', 'enableWriteAssist', 'enabledMenus', 'cobrowse_handoff_budget', 'zoWebOrigin', 'jevEnabled', 'jevModel', 'jevPickConfidence', 'jevDoneConfidence', 'zoMemoryMode'],
   (result) => {
     if (result.zoApiUrl) config.zoApiUrl = result.zoApiUrl;
     if (result.zoModel) config.zoModel = result.zoModel;
@@ -405,6 +430,7 @@ chrome.storage.sync.get(
     if (result.zoActiveMode) config.zoActiveMode = result.zoActiveMode;
     if (result.enableScreenshots !== undefined) config.enableScreenshots = result.enableScreenshots;
     if (result.enableWriteAssist !== undefined) config.enableWriteAssist = result.enableWriteAssist;
+    if (result.zoMemoryMode !== undefined) config.zoMemoryMode = result.zoMemoryMode;
       if (result.enabledMenus) config.enabledMenus = { ...config.enabledMenus, ...result.enabledMenus };
     // #158: a stored handoff budget overrides the config default.
     if (result.cobrowse_handoff_budget) config.cobrowse_handoff_budget = { ...config.cobrowse_handoff_budget, ...result.cobrowse_handoff_budget };
@@ -444,6 +470,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     if (changes.enabledMenus?.newValue) { config.enabledMenus = { ...config.enabledMenus, ...changes.enabledMenus.newValue }; recreateContextMenus(); }
   if (changes.enableScreenshots?.newValue !== undefined) config.enableScreenshots = changes.enableScreenshots.newValue;
   if (changes.enableWriteAssist?.newValue !== undefined) config.enableWriteAssist = changes.enableWriteAssist.newValue;
+  if (changes.zoMemoryMode?.newValue !== undefined) config.zoMemoryMode = changes.zoMemoryMode.newValue;
   // Jev knobs (0.3.4 Lane J) — sync side.
   if (changes.jevEnabled?.newValue !== undefined) config.jevEnabled = changes.jevEnabled.newValue;
   if (changes.jevModel?.newValue) config.jevModel = changes.jevModel.newValue;
@@ -481,7 +508,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return true;
     }
     case 'ASK_ZO': {
-      askZo(request.pageContext, request.userQuery, request.modelName, request.personaId, request.modeId, request.customModes, request.effectiveTier, request.modeOverrides, request.conversationId, request.skills, request.workspaceFiles, !!request.shotOnly).then(sendResponse);
+      askZo(request.pageContext, request.userQuery, request.modelName, request.personaId, request.modeId, request.customModes, request.effectiveTier, request.modeOverrides, request.conversationId, request.skills, request.workspaceFiles, !!request.shotOnly, request.memoryMode).then(sendResponse);
       return true;
     }
     case 'RECREATE_CONTEXT_MENUS':
@@ -514,6 +541,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       // #25: the sidepanel asks for the no-auth catalog to show a vision-model
       // suggestion when the user picks Visual mode without a vision model.
       fetchModelCatalog().then((models) => sendResponse({ success: true, models }));
+      return true;
+    }
+    case 'GET_MODEL_CATALOG': {
+      // 0.3.8: the full public catalog document (models + deprecation_map),
+      // served from the same session cache as GET_VISION_CATALOG — a saved
+      // but retired model id is followed forward instead of failing the turn.
+      fetchCatalogDoc()
+        .then((doc) => sendResponse(doc ? { success: true, catalog: doc } : { success: false, error: 'catalog unavailable' }))
+        .catch((err) => sendResponse({ success: false, error: err.message }));
       return true;
     }
     case 'LIST_PERSONAS': {
@@ -1623,6 +1659,8 @@ async function _askZoStreamImpl(port, msg) {
         model_name: (modelName || config.zoModel) || undefined,
         // Per-chat thread id first (chat tabs); the global covers ambient callers.
         conversation_id: (loop.threadId ?? zoConversationId) || undefined,
+        // 0.3.8: official /zo/ask field — 'off' runs the turn stateless.
+        memory_mode: await resolveMemoryModeFor({ tabId: msg?.pageContext?.tabId, requested: msg?.memoryMode }),
         stream: true,
         ...(resolvedPersonaId ? { persona_id: resolvedPersonaId } : {}),
       }),
@@ -2175,7 +2213,7 @@ function emitPullTrace(port, sid, req, target, fu, n) {
   });
 }
 
-async function askZo(pageContext, userQuery, modelName, personaId, modeId, customModes, effectiveTier, modeOverrides, conversationId, skills, workspaceFiles, shotOnly) {
+async function askZo(pageContext, userQuery, modelName, personaId, modeId, customModes, effectiveTier, modeOverrides, conversationId, skills, workspaceFiles, shotOnly, memoryMode) {
   if (!config.zoAccessToken) {
     return { error: '❌ Zo access token not configured. Open extension settings to set it up.' };
   }
@@ -2207,6 +2245,7 @@ async function askZo(pageContext, userQuery, modelName, personaId, modeId, custo
         input: prompt,
         model_name: (modelName || config.zoModel) || undefined,
         conversation_id: threadId || undefined,
+        memory_mode: await resolveMemoryModeFor({ tabId: pageContext?.tabId, requested: memoryMode }),
         ...(resolvedPersonaId ? { persona_id: resolvedPersonaId } : {}),
       }),
     });
@@ -2242,11 +2281,12 @@ async function listModels() {
   if (!config.zoAccessToken) return { error: 'No token' };
   try {
     const r = await fetch(`${apiOrigin()}/models/available`, {
-      headers: { Authorization: `Bearer ${config.zoAccessToken}` }
+      headers: { Authorization: `Bearer ${config.zoAccessToken}` },
     });
-    if (!r.ok) return { error: `HTTP ${r.status}` };
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
-    // API returns { models: [{ model_name, label, vendor, ... }], featured_models_are_free }
+    // { models: [{ model_name, label, vendor, type, priority, context_window, is_byok }] }
+    // type is 'free' | 'subscribers' since the 2026-09 catalog refresh.
     return { success: true, models: data.models || [] };
   } catch (err) {
     return { error: err.message };
@@ -2254,26 +2294,32 @@ async function listModels() {
 }
 
 /**
- * Fetch the no-auth model catalog (/models/catalog) and cache it for the
- * vision gate (#25). The catalog carries `supports_images` per model.
- * The session-backed cache (#73) deduplicates concurrent callers and
- * survives SW restarts. Returns the models array or null on hard failure
- * (null is a cache MISS — the next call retries; the gate falls back to
- * 'unknown' → captures anyway).
+ * Fetch the no-auth model catalog (/models/catalog) and cache the whole
+ * document. It carries `supports_images` per model (the vision gate, #25),
+ * plus `deprecation_map` and `featured_models_are_free` (the picker, 0.3.8).
+ * The session-backed cache (#73) deduplicates concurrent callers and survives
+ * SW restarts. Returns the document or null on hard failure (null is a cache
+ * MISS — the next call retries).
  */
-async function fetchModelCatalog(force = false) {
+async function fetchCatalogDoc(force = false) {
   return catalogCacheStore.get(async () => {
     try {
-      const catalogUrl = `${apiOrigin()}/models/catalog`;
-      const r = await fetch(catalogUrl);
+      const r = await fetch(`${apiOrigin()}/models/catalog`);
       if (!r.ok) return null;
       const data = await r.json();
-      return Array.isArray(data.models) ? data.models : [];
+      return data && typeof data === 'object' ? data : null;
     } catch (err) {
-      console.debug('fetchModelCatalog:', err.message);
+      console.debug('fetchCatalogDoc:', err.message);
       return null;
     }
   }, force);
+}
+
+/** The models array half of the catalog — what the vision gate needs. */
+async function fetchModelCatalog(force = false) {
+  const doc = await fetchCatalogDoc(force);
+  if (Array.isArray(doc)) return doc; // legacy cache entry (pre-0.3.8 array)
+  return doc && Array.isArray(doc.models) ? doc.models : null;
 }
 
 // ---- MCP client (#28 pickers) ----

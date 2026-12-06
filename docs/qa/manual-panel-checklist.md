@@ -91,6 +91,15 @@ open the side panel on a normal website.
 - [ ] **Origin validation** — saving a garbage origin ("not a url") flags a clear
       error and persists nothing; a valid http(s) URL saves with "✅ Saved!".
 
+## 0.3.8.0 additions (workspace memory + model catalog catch-up)
+
+- [ ] **🧠 Memory toggle** by the tab strip: ON by default; clicking persists `zoMemoryMode` in `storage.sync` (survives a panel reload) and the inspector chip flips between `🧠 workspace memory` and `🧠 memory off — stateless turn`.
+- [ ] **Settings → Features → Workspace memory** mirrors the panel toggle both ways (change one, reopen the other).
+- [ ] **Incognito window** — open a co-browse turn in an incognito window: the inspector chip reads `memory off — stateless turn` even with the setting ON, and the request body carries `memory_mode: "off"`.
+- [ ] **Retired model** — set `zoModel` in `chrome.storage.sync` to a retired id (e.g. `zo:zai/glm-5`), reopen the panel: the select lands on the mapped successor, a 🔁 system line names both ids, and the new id is persisted.
+- [ ] **Tier labels** — model options read `— Free` / `— Premium` from the catalog typing; VIP/BYOK entries are not mislabelled.
+- [ ] **Tokenless model list** — with no access token saved, Settings → Model still lists models (public catalog) instead of "Save an access token".
+
 ## 0.3.7.0 additions (skill lifecycle: versioned product skill, persona lane)
 
 - [ ] After loading the extension (install or ↻ reload) WITH a configured token: Settings → About shows `📜 Zo skill: v<manifest version> installed (mcp)`.

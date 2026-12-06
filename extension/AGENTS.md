@@ -22,6 +22,7 @@ Send a message to Zo. Zo has full access to files, tools, integrations.
 | `model_name` | string | ❌ | Override model (see GET /models/available) |
 | `persona_id` | string | ❌ | Override persona (see GET /personas/available) |
 | `output_format` | object | ❌ | JSON Schema for structured output. When set, `output` in response is an object instead of string |
+| `memory_mode` | `"enabled"` \| `"off"` | ❌ | Workspace memory for this turn. Omitted = `enabled`; `off` runs the turn with no recall and no write. The extension sends it on every ask and forces `off` in incognito windows (verified against the published OpenAPI 2026-12-06; live turn probe pending a token) |
 | `stream` | boolean | ❌ | Enable SSE streaming. Default false |
 
 **Images (live-verified 2026-08-29, `tests/test-prompts/probe-vision.ts`):** despite `input` being string-only, Zo's backend extracts **markdown data-URL images embedded in `input`** (e.g. `![page](data:image/jpeg;base64,…)` — the extension's tier-3 `## Screenshot` section) and passes them to models whose `/models/catalog` entry has `supports_images: true`. Verified with shape/color fixtures up to ~825K chars of base64 (589KB JPEG); no size ceiling hit, one transient HTTP 500 observed (retried fine). Non-vision models just see the base64 as text — why `lib/vision.js` gates the capture.
@@ -57,7 +58,7 @@ List models you can use (includes BYOK configs). Requires auth.
     "label": "Haiku 4.5",
     "vendor": "Anthropic",
     "description": "string | null",
-    "type": "fast | capable | null",
+    "type": "free | subscribers | null",
     "context_window": 200000,
     "is_byok": false
   }]
@@ -67,7 +68,9 @@ List models you can use (includes BYOK configs). Requires auth.
 #### `GET /models/catalog`
 Full public model catalog. No auth required. Cached 5 min.
 
-**Response extras:** `default_chat_model_id`, `featured_model_ids`, `featured_models_are_free`, `featured_model_labels`, `promo_end_date`, `deprecation_map`
+**Response extras:** `default_chat_model_id`, `featured_model_ids`, `featured_models_are_free`, `featured_model_labels`, `deprecation_map`, `image_provider_model_ids`, `media_gateway_public_discovery_enabled`.
+
+**Model entries are `PublicModelChoice` (2026-12-06):** the id key is `value` (same public id `/models/available` calls `model_name`); plus `label`, `description`, `vendor`, `type` (`free` | `subscribers`), `context_window`, `is_fast`, `quality_tier`, `features`, `supports_images`, `reasoning` (`{levels[{value,label,api_value}]}` or `{range{min,max,step}}`), `hide_from_ui`, `media_domain`, price fields. Media models (image/video/speech) carry `media_domain` and cannot answer a co-browse turn — `lib/models.js#chatModelsFromCatalog` filters them out.
 
 #### `GET /personas/available`
 List configured personas. Requires auth.
@@ -93,9 +96,10 @@ Download the full spec: https://www.zo.computer/docs-assets/openapi.json
 |---------|---------------------|---------------|--------|--------|
 | `output_format` | First-class JSON Schema support | Prompt-based: we ask for JSON in the prompt text and parse from string. Fragile — model sometimes returns plain text instead | Low | **High** — eliminates parse failures, guarantees structured actions |
 | `stream: true` | SSE streaming with typed events | Non-streaming only. Full response latency on every call | Medium | **High** — real-time token-by-token display in sidepanel, faster perceived response |
-| `GET /models/catalog` (no-auth) | Public catalog endpoint | We only call `/models/available` (auth required). Options page cannot show models until token is saved | Low | Medium — options page could show model list without requiring token save first |
-| `featured_models_are_free` | Free model flag in catalog | Not checked anywhere | Low | Low — could highlight free models in the selector |
-| `deprecation_map` | Active → successor model mapping | Not used | Low | Low — could auto-migrate deprecated model selections |
+| `GET /models/catalog` (no-auth) | Public catalog endpoint | **Adopted (0.3.8)** — options page falls back to it without a token; `GET_MODEL_CATALOG` serves the cached document | — | Done |
+| `featured_models_are_free` / `type` | Free vs subscriber model typing | **Adopted (0.3.8)** — both pickers render `— Free` / `— Premium` | — | Done |
+| `deprecation_map` | Retired → successor model mapping | **Adopted (0.3.8)** — `lib/models.js#migrateModelId` follows a saved retired id (5 hops, cycle-safe) | — | Done |
+| `memory_mode` | Per-turn workspace memory | **Adopted (0.3.8)** — 🧠 toggle + Settings switch; incognito forced off | — | Done |
 | Persona `model` override | Persona can specify its own model | Not displayed or honored in the panel | Medium | Medium — could let persona override model automatically when selected |
 
 ### Priority implementation notes
@@ -207,7 +211,7 @@ Background SW → `chrome.scripting.executeScript` → (fallback if content scri
 ## Known gotchas
 
 - **Host permissions** must include `http://*/*` and `https://*/*` for `scripting.executeScript` to work on arbitrary pages. If the manifest lacks these, context capture fails silently.
-- **`output_format`** in `/zo/ask` doesn't support `array` property types — we prompt for JSON and parse from text. This means the model sometimes returns plain text instead of structured JSON, and the sidepanel handles both.
+- **`output_format`** — the published OpenAPI (2026-12-06) now models nested objects AND arrays (`PropertyArray`), which contradicts the 2026-08 report that `type: "array"` was rejected. The extension still prompts for JSON and parses from text on purpose (streaming suppression + reasoning narration depend on the text path). Re-probing structured output is an open QA item, not a shipped change.
 - **Content script injection** happens at `document_idle`. On freshly opened tabs, the content script may not be loaded yet when the side panel first queries — the fallback path handles this.
 - **Storage**: `chrome.storage.sync` for config (survives profile sync); `chrome.storage.local` for history (too large for sync, capped at 50 entries).
 

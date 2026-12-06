@@ -5,6 +5,8 @@ import {
   loadConfig,
   saveConfig,
   deriveZoHosts,
+  resolveMemoryMode,
+  MEMORY_MODES,
 } from "../extension/lib/config.js";
 import { DEFAULT_BUDGET } from "../extension/lib/handoff.js";
 
@@ -389,5 +391,35 @@ describe("watchConfig — change subscription", () => {
     expect(config[STORAGE.JEV_API_KEY]).toBe("apik_secret");
     expect(config[STORAGE.JEV_ENABLED]).toBe(true);
     expect(config[STORAGE.JEV_API_URL]).toBe("https://api.typesafe.ai/v1/systemone");
+  });
+});
+
+describe("workspace memory (0.3.8 — /zo/ask `memory_mode`)", () => {
+  it("defaults to enabled and accepts exactly the two API values", () => {
+    expect(DEFAULTS[STORAGE.MEMORY_MODE]).toBe("enabled");
+    expect(MEMORY_MODES).toEqual(["enabled", "off"]);
+  });
+
+  it("follows the saved setting when the window is not incognito", () => {
+    expect(resolveMemoryMode({ configured: "enabled" })).toBe("enabled");
+    expect(resolveMemoryMode({ configured: "off" })).toBe("off");
+    // Junk or missing falls back to the API default, never to a third value.
+    expect(resolveMemoryMode({ configured: "nonsense" })).toBe("enabled");
+    expect(resolveMemoryMode()).toBe("enabled");
+  });
+
+  it("forces off in an incognito window whatever the setting says", () => {
+    expect(resolveMemoryMode({ configured: "enabled", incognito: true })).toBe("off");
+    expect(resolveMemoryMode({ incognito: true })).toBe("off");
+  });
+
+  it("persists the toggle in storage.sync (not the sensitive local area)", async () => {
+    await saveConfig({ [STORAGE.MEMORY_MODE]: "off" });
+    const sync = await chromeMock.storage.sync.get(STORAGE.MEMORY_MODE);
+    const local = await chromeMock.storage.local.get(STORAGE.MEMORY_MODE);
+    expect(sync[STORAGE.MEMORY_MODE]).toBe("off");
+    expect(local[STORAGE.MEMORY_MODE]).toBeUndefined();
+    const config = await loadConfig();
+    expect(config[STORAGE.MEMORY_MODE]).toBe("off");
   });
 });

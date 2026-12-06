@@ -112,6 +112,11 @@ autocomplete). You see a compact manifest + short excerpt per referenced tab
 - `@` — reference browser tabs.
 - 📷 toggle (by the tab strip) — forces a screenshot (tier 3) this turn;
   Mode flips to Visual.
+- 🧠 toggle (by the tab strip) — workspace memory for the conversation.
+  ON lets you recall and update Zo's workspace memory across turns; OFF
+  runs every turn stateless. Private/incognito windows are always
+  stateless regardless. Model pickers follow retired model ids forward
+  to their successor and label options Free vs Premium.
 - ⚡ write-assist icon (on focused text fields) — a popover that has you
   enhance/rewrite the field's text; the user Accepts to fill it back.
 - 🧾 — the recipe library (run / import / export).

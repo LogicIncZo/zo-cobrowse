@@ -404,6 +404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       'zoApiUrl', 'zoModel', 'zoPersonaId',
       'zoQuickActions', 'zoWebOrigin', 'zoUsername',
       'zoTtsLang', 'zoTtsRate', 'zoTtsAutoRead', 'enabledMenus', 'enableScreenshots', 'enableWriteAssist',
+      'zoMemoryMode',
       'jevEnabled', 'jevModel', 'jevPickConfidence', 'jevDoneConfidence'
     ], (syncResult) => {
       const token = localResult.zoAccessToken;
@@ -436,7 +437,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       quickActions = syncResult.zoQuickActions || [];
       renderQuickActionsEditor();
-      if (token) populateModels(token, syncResult.zoModel);
+      populateModels(token, syncResult.zoModel); // catalog fallback when no token (0.3.8)
       if (token) populatePersonas(token, personaSelect, personaId);
 
       // Restore TTS fields
@@ -455,6 +456,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Restore write-assist toggle
       const writeAssistCheck = document.getElementById('enable-write-assist');
       if (writeAssistCheck) writeAssistCheck.checked = syncResult.enableWriteAssist !== false;
+
+      // Restore workspace-memory setting (0.3.8) — same key the side panel toggles.
+      const memorySelect = document.getElementById('memory-mode');
+      if (memorySelect) memorySelect.value = syncResult.zoMemoryMode === 'off' ? 'off' : 'enabled';
 
       // Debug diagnostics (#67)
       const debugCheck = document.getElementById('debug-mode');
@@ -595,6 +600,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         zoTtsAutoRead: !!(document.getElementById('tts-auto-read')?.checked),
         enableScreenshots: !!(document.getElementById('enable-screenshots')?.checked),
         enableWriteAssist: !!(document.getElementById('enable-write-assist')?.checked),
+        zoMemoryMode: document.getElementById('memory-mode')?.value === 'off' ? 'off' : 'enabled',
         debugMode: !!(document.getElementById('debug-mode')?.checked),
       enabledMenus: {
         page: document.getElementById('menu-ask-page')?.checked ?? true,
@@ -666,7 +672,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     resetBtn.addEventListener('click', () => {
       if (!confirm('Reset all Zo Co-browse settings to defaults? This clears your token, endpoint, model, and preferences on this device.')) return;
       // Sensitive (local) + non-sensitive (sync) keys are cleared together.
-      const syncKeys = ['zoApiUrl', 'zoModel', 'zoPersonaId', 'zoActiveMode', 'zoQuickActions', 'zoTtsLang', 'zoTtsRate', 'zoTtsAutoRead', 'enabledMenus', 'enableScreenshots', 'enableWriteAssist', 'cobrowse_theme'];
+      const syncKeys = ['zoApiUrl', 'zoModel', 'zoPersonaId', 'zoActiveMode', 'zoQuickActions', 'zoTtsLang', 'zoTtsRate', 'zoTtsAutoRead', 'enabledMenus', 'enableScreenshots', 'enableWriteAssist', 'zoMemoryMode', 'cobrowse_theme'];
       const localKeys = ['zoAccessToken', 'zoSpaceEndpoint', 'cobrowse_mode_overrides'];
       Promise.all([
         new Promise((r) => chrome.storage.sync.remove(syncKeys, r)),
@@ -923,23 +929,49 @@ async function populateModels(token, currentValue) {
   if (!container || !modelStatus) return;
   modelStatus.textContent = 'Loading models…';
   try {
-    const r = await fetch(`${configuredApiOrigin()}/models/available`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) { modelStatus.textContent = 'Could not fetch models'; return; }
-    const data = await r.json();
-    if (!data.models?.length) { modelStatus.textContent = 'No models returned'; return; }
-    // Replace the inner HTML of the existing select rather than replacing the node
-    // This preserves the reference that getElementById('model') returns
+    const { modelOptionLabel, migrateModelId, chatModelsFromCatalog } = await import('./lib/models.js');
+    let models = [];
+    // Auth-scoped list first (chat models + BYOK). A missing/rejected token is
+    // not fatal any more: the public catalog names the same models (0.3.8).
+    if (token) {
+      try {
+        const r = await fetch(`${configuredApiOrigin()}/models/available`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (r.ok) {
+          const data = await r.json();
+          models = Array.isArray(data.models) ? data.models : [];
+        }
+      } catch { /* fall through to the catalog */ }
+    }
+    // The catalog is public: it supplies `deprecation_map` even when the auth
+    // list worked, and the whole model list when it did not.
+    const catalog = await fetch(`${configuredApiOrigin()}/models/catalog`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    const deprecationMap = (catalog && catalog.deprecation_map) || {};
+    if (!models.length) models = chatModelsFromCatalog(catalog);
+    if (!models.length) {
+      modelStatus.textContent = token ? 'Could not fetch models' : 'Save an access token to list models';
+      return;
+    }
+    // Follow a retired saved selection forward instead of showing nothing
+    // selected (retired ids fail the turn with "Unknown model").
+    const migrated = migrateModelId(currentValue || '', models, deprecationMap);
     container.innerHTML = '<option value="">Default model</option>';
-    for (const m of data.models) {
+    for (const m of models) {
       const opt = document.createElement('option');
       opt.value = m.model_name || '';
-      opt.textContent = `${m.label || m.model_name || ''}${m.vendor ? ` (${m.vendor})` : ''}`;
-      if (opt.value === currentValue) opt.selected = true;
+      opt.textContent = m.vendor ? `${modelOptionLabel(m)} · ${m.vendor}` : modelOptionLabel(m);
+      if (opt.value === migrated.model) opt.selected = true;
       container.appendChild(opt);
     }
-    modelStatus.textContent = `${data.models.length} models loaded`;
+    if (migrated.migrated) {
+      chrome.storage.sync.set({ zoModel: migrated.model });
+      modelStatus.textContent = `Model retired — switched to ${migrated.model}`;
+    } else {
+      modelStatus.textContent = `${models.length} models loaded`;
+    }
     container.addEventListener('change', () => {
       chrome.storage.sync.set({ zoModel: container.value });
     });

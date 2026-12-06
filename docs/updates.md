@@ -3,6 +3,19 @@
 New features in Zo Co-browse, newest first. Each entry explains what shipped;
 open **How to use it** for the hands-on steps.
 
+## Your memory, and models that keep up <span class="badge-new">NEW</span> {#memory-and-model-catch-up}
+
+_2026-12-06 · v0.3.8.0_
+
+Two platform capabilities the extension had been ignoring, plus the model list catching up to a year of retirements.
+
+- **Workspace memory, on your terms.** Zo keeps a workspace memory, and every co-browse turn was silently using it. Now there is a **🧠 Memory** button at the end of the tab-strip row (and the same switch in Settings → Features). Flip it off and turns run stateless — nothing recalled, nothing written. Incognito windows always run stateless, whatever the switch says.
+- **Retired models are followed, not dropped.** Zo has retired a long list of model IDs this year. If your saved model was one of them, the picker used to go blank and the turn failed with "Unknown model". It now moves your selection to the recommended successor, saves it, and tells you in the chat.
+- **Free vs premium is visible.** Model options are labelled from Zo's own typing, so choosing a subscriber-only model is a choice, not an accident.
+- **Pick a model before you have a token.** Settings now lists models from the public catalog instead of showing "Save an access token to list models".
+
+**How to use it:** the 🧠 button sits next to 📷 Image; it stays where you leave it. For a single private errand, use an incognito window — memory is off there by construction.
+
 ## When Zo narrates, the plan still runs <span class="badge-new">NEW</span> {#narration-envelope-fix}
 
 _2026-09-27 · [PR #427](https://github.com/LogicIncZo/zo-cobrowse/pull/427) · v0.3.7.1_

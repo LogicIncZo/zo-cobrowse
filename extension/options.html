@@ -514,6 +514,22 @@
         </p>
       </div>
     </div>
+    <!-- ── Workspace memory (0.3.8) ── -->
+    <div class="card" id="card-memory">
+      <h2>🧠 Workspace memory</h2>
+      <div class="field-group">
+        <label for="memory-mode">Zo's workspace memory during co-browse turns</label>
+        <select id="memory-mode">
+          <option value="enabled">On — recall and remember (default)</option>
+          <option value="off">Off — stateless turns</option>
+        </select>
+        <p class="desc" style="margin-top:4px;">
+          Zo keeps a workspace memory across conversations. <strong>Off</strong> runs every co-browse turn
+          stateless — nothing is recalled and nothing is written. The 🧠 Memory toggle in the side panel
+          switches the same setting, and incognito windows always run stateless.
+        </p>
+      </div>
+    </div>
 
     <!-- ── Developer / debug (#67) ── -->
     <div class="card" id="card-debug">
