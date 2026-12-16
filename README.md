@@ -7,7 +7,7 @@
 
 A co-browsing extension that connects your browser to [Zo Computer](https://zocomputer.com) as the AI backend. Zo sees your page DOM, uses its full toolchain (DuckDB, files, web search, integrations), and returns structured browser actions.
 
-📖 **Full documentation: [https://ccagentorg.github.io/zo-cobrowse/](https://ccagentorg.github.io/zo-cobrowse/)**
+📖 **Full documentation: [https://logicinczo.github.io/zo-cobrowse/](https://logicinczo.github.io/zo-cobrowse/)**
 
 ## Architecture
 
@@ -132,7 +132,7 @@ Reload from `chrome://extensions` after edits. Verify before every commit:
 bun install        # once — installs zod + bun-types
 bun run setup-hooks # once — installs the pre-commit verification gate
 bun run verify     # tests + release checks + transpile check (also runs pre-commit)
-bun test           # 494 tests across 23 test files + 6 schema files
+bun test           # unit/integration tests + schema validation
 bun test:watch     # Watch mode
 ```
 
